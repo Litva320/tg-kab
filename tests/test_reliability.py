@@ -226,6 +226,24 @@ class ReliabilityTests(unittest.IsolatedAsyncioTestCase):
         for table in ['source_messages','decisions','waves','wave_targets','observations','notifications','deliveries']:
             self.assertEqual(self.db.connection.execute('SELECT count(*) FROM '+table).fetchone()[0],0,table)
 
+    async def test_source_texts_are_erased_after_a_few_hours_but_stay_deduplicated(self):
+        await self.send('Пусків КАБ на Суми немає',message_id=10)
+        await self.send('КАБ на Суми',message_id=11)
+        self.assertEqual(self.db.cleanup(NOW+timedelta(hours=2)),0)
+        self.assertGreater(self.db.cleanup(NOW+timedelta(hours=3,minutes=1)),0)
+        conn = self.db.connection
+        self.assertEqual(conn.execute("SELECT count(*) FROM source_messages WHERE text!=''").fetchone()[0],0)
+        self.assertEqual(conn.execute("SELECT count(*) FROM decisions WHERE fragment!=''").fetchone()[0],0)
+        self.assertEqual(conn.execute('SELECT count(*) FROM source_messages').fetchone()[0],2)
+        self.assertEqual(conn.execute('PRAGMA secure_delete').fetchone()[0],1)
+        sent = len(self.sender.messages)
+        message = SourceMessage('a',11,'КАБ на Суми',NOW,NOW,False)
+        self.assertFalse((await self.pipeline.handle(message,NOW+timedelta(minutes=1))).sent)
+        self.assertEqual(len(self.sender.messages),sent)
+        self.db.close()
+        self.assertNotIn('Пусків КАБ'.encode(),self.path.read_bytes())
+        self.db = Database(self.path)
+
     async def test_status_is_readable_and_contains_no_message_text(self):
         await self.send('КАБ на Суми')
         with self.db.connection:

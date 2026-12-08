@@ -1,4 +1,7 @@
-"""Replay saved sources into a temporary database; never contact Telegram."""
+"""Replay saved sources into a temporary database; never contact Telegram.
+
+Тексти дописів зберігаються лише кілька годин, тому відтворюється тільки свіжа історія.
+"""
 import argparse
 import asyncio
 import sqlite3
@@ -35,6 +38,8 @@ async def replay(path, examples):
             for row in rows:
                 published = datetime.fromisoformat(row['published_at'])
                 text = row['text']
+                if not text:
+                    continue
                 if not (any(word in text.lower() for word in ('каб', 'фаб', 'керован')) or classify_all(text, published)):
                     continue
                 received = datetime.fromisoformat(row['received_at'])

@@ -8,6 +8,8 @@ from pathlib import Path
 
 
 UTC = timezone.utc
+# Тексти дописів каналів потрібні лише для аналізу; після цього строку вони стираються.
+TEXT_RETENTION_HOURS = 3
 
 
 def stamp(value):
@@ -23,6 +25,8 @@ class Database:
         self.connection = sqlite3.connect(str(self.path), timeout=10)
         self.connection.row_factory = sqlite3.Row
         self.connection.execute('PRAGMA journal_mode=WAL')
+        # Видалені тексти перезаписуються нулями, а не лишаються у вільних сторінках файлу.
+        self.connection.execute('PRAGMA secure_delete=ON')
         self.connection.execute('PRAGMA foreign_keys=ON')
         self._create_schema()
         self.path.chmod(0o600)
@@ -281,9 +285,14 @@ class Database:
             last_message_at=COALESCE(excluded.last_message_at,source_health.last_message_at)''',
             (channel,int(ok),stamp(now),stamp(last_message) if last_message else None,error))
 
-    def cleanup(self, now, days=90):
+    def cleanup(self, now, days=90, text_hours=TEXT_RETENTION_HOURS):
         cutoff = stamp(now-timedelta(days=days))
+        text_cutoff = stamp(now-timedelta(hours=text_hours))
         with self.connection:
+            # Хеш, час і причина рішення лишаються для дедуплікації та статистики,
+            # а сам текст допису й процитовані фрагменти стираються.
+            erased = self.connection.execute("UPDATE source_messages SET text='' WHERE received_at<? AND text!=''", (text_cutoff,)).rowcount
+            erased += self.connection.execute("UPDATE decisions SET fragment='' WHERE created_at<? AND fragment!=''", (text_cutoff,)).rowcount
             self.connection.execute('DELETE FROM source_messages WHERE received_at<?', (cutoff,))
             self.connection.execute('DELETE FROM decisions WHERE created_at<?', (cutoff,))
             self.connection.execute('DELETE FROM feedback WHERE created_at<?', (cutoff,))
@@ -293,6 +302,10 @@ class Database:
             if {'facts','events'} <= tables:
                 self.connection.execute('DELETE FROM facts WHERE created_at<?', (cutoff,))
                 self.connection.execute('DELETE FROM events WHERE last_at<? AND id NOT IN (SELECT event_id FROM facts)', (cutoff,))
+        if erased:
+            # Старі версії сторінок у WAL-журналі теж містять текст — переносимо й обрізаємо журнал.
+            self.connection.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+        return erased
 
     def close(self):
         self.connection.close()
