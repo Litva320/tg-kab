@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tg-kab"
+version = "0.1.0"
+description = "Фільтр повідомлень про КАБ для Сумської, Хотінської та Юнаківської громад"
+requires-python = ">=3.10"
+dependencies = [
+  "Telethon>=1.36,<2",
+]
+
+[project.scripts]
+tg-kab = "kab_bot.main:main"
+
+[tool.setuptools.packages.find]
+include = ["kab_bot*"]
